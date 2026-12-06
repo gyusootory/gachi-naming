@@ -126,7 +126,8 @@ code { font-family: var(--f-mono); font-size: 12.5px; background: var(--sunk); p
 .kpi.alert { box-shadow: inset 0 0 0 1.5px var(--seal), 0 8px 28px rgb(20 26 38 / .06) } .kpi.alert b { color: var(--seal) }
 .rep td.h { font: 600 20px var(--f-display) }
 .rep tr.added td, .rep tr.done td, .rep tr.had td { opacity: .62 } .rep tr.added td:first-child, .rep tr.done td:first-child, .rep tr.had td:first-child { opacity: 1 }
-.st { font-size: 12px; font-weight: 700; white-space: nowrap } .st.had { color: var(--muted) } .st.ok { color: var(--good) } .st.wait { color: var(--seal) }
+.st { font-size: 12px; font-weight: 700; white-space: nowrap } .st.had { color: var(--muted) } .st.ok { color: var(--good) } .st.wait { color: var(--seal) } .st.no { color: var(--muted) }
+.mini.no { color: var(--muted) } .rep tr.reject td { opacity: .62 } .rep tr.reject td:first-child { opacity: 1 }
 .mini { font: 500 11.5px var(--f-body); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 3px 8px; cursor: pointer; white-space: nowrap }
 #repSummary { display: block; margin-top: 4px; color: var(--ink); font-weight: 600 } .rep td.c { font-weight: 700 } .badge-new { font: 700 10px var(--f-body); color: var(--on-seal, #fff); background: var(--seal); border-radius: 999px; padding: 1px 6px; margin-left: 4px }
 .statrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px } .statrow div { background: var(--bg); border-radius: 12px; padding: 10px 12px } .statrow b { display: block; font: 700 22px var(--f-display) } .statrow span { font-size: 12px; color: var(--muted) }
@@ -260,7 +261,7 @@ td.r, th.r { text-align: right }
 
     <section class="card" id="repCard">
       <h2>없는 한자 제보</h2>
-      <p class="sub">사용자가 알려 준 글자 · <b>대기</b>가 위로 · 새로 넣은 한자는 <b>자동으로 ‘추가됨’</b> · 이미 앱에 있던 글자 제보는 표시하지 않음 · <b>‘한자 추가’</b>를 누르면 위 칸에 자동으로 채워져요 · 추가하지 않을 제보는 ‘처리 완료’ <span id="repSummary"></span></p>
+      <p class="sub">사용자가 알려 준 글자 · <b>대기</b>가 위로 · 새로 넣은 한자는 <b>자동으로 ‘추가됨’</b> · 이미 앱에 있던 글자 제보는 표시하지 않음 · <b>‘한자 추가’</b>를 누르면 위 칸에 자동으로 채워져요 · 추가하지 않을 제보는 ‘처리 완료’, 소리만 있고 한자·뜻이 없어 확인할 수 없는 제보는 ‘처리 불가’ (둘 다 앱 공지에는 나가지 않아요) <span id="repSummary"></span></p>
       <div class="tw" id="reports"></div>
     </section>
 
@@ -549,17 +550,19 @@ td.r, th.r { text-align: right }
         if (found.every(Boolean)) { const cs = [...new Set(found)].join(''); return { st: stOf(cs), html: okHtml(cs) }; }
       }
       if (done.has(k)) return { st: 'done', html: `<span class="st ok">✔ 처리 완료</span> <button type="button" class="mini" data-undone="${esc(k)}">되돌리기</button>` };
-      return { st: 'wait', html: `<span class="st wait">대기</span> <button type="button" class="mini add" data-add="${esc(g.eum + '|' + g.hanja + '|' + ([...g.hun][0] || ''))}">한자 추가</button> <button type="button" class="mini" data-done="${esc(k)}">처리 완료</button>` };
+      // 처리 불가: 소리만 있고 한자·뜻이 없어 어떤 글자인지 알 수 없는 제보 등 (앱 공지에는 아무것도 나가지 않음)
+      if (done.has('x:' + k)) return { st: 'reject', html: `<span class="st no">✕ 처리 불가</span> <button type="button" class="mini" data-undone="${esc('x:' + k)}">되돌리기</button>` };
+      return { st: 'wait', html: `<span class="st wait">대기</span> <button type="button" class="mini add" data-add="${esc(g.eum + '|' + g.hanja + '|' + ([...g.hun][0] || ''))}">한자 추가</button> <button type="button" class="mini" data-done="${esc(k)}">처리 완료</button> <button type="button" class="mini no" data-done="${esc('x:' + k)}" title="소리만 있고 한자·뜻이 없어 확인할 수 없는 제보 등">처리 불가</button>` };
     };
     // 처음부터 앱에 있던 글자를 찾지 못한 제보('원래 있음')는 처리할 일이 없으니 목록에서 뺌
     const groups = Object.values(rg).map(g => ({ ...g, s: status(g) })).filter(g => g.s.st !== 'had');
-    const order = { wait: 0, done: 1, added: 2, had: 3 };
+    const order = { wait: 0, done: 1, reject: 1.5, added: 2, had: 3 };
     groups.sort((a, b) => order[a.s.st] - order[b.s.st] || b.n - a.n || (b.last > a.last ? 1 : -1));
     const waitN = groups.filter(g => g.s.st === 'wait').length;
-    $('#repSummary').textContent = groups.length ? `대기 ${waitN}종 · 추가됨 ${groups.filter(g => g.s.st === 'added').length}종 · 처리 완료 ${groups.filter(g => g.s.st === 'done').length}종` : '';
+    $('#repSummary').textContent = groups.length ? `대기 ${waitN}종 · 추가됨 ${groups.filter(g => g.s.st === 'added').length}종 · 처리 완료 ${groups.filter(g => g.s.st === 'done').length}종 · 처리 불가 ${groups.filter(g => g.s.st === 'reject').length}종` : '';
     $('#reports').innerHTML = groups.length ? `<table class="rep"><thead><tr><th>상태</th><th>소리</th><th>한자</th><th>뜻(사용자 입력)</th><th class="r">횟수</th><th>어디서</th><th>마지막 제보</th></tr></thead><tbody>${
       groups.map(g => `<tr class="${g.s.st}"><td>${g.s.html}</td><td>${esc(g.eum)}${g.hanja ? '' : `<br><small class="muted">현재 ${EUMN[g.eum] || 0}자</small>`}</td><td class="h">${esc(g.hanja) || '<span class="muted">모름</span>'}</td>
-        <td>${esc([...g.hun].join(', ')) || '—'}${g.force && g.s.st === 'wait' ? '<br><small class="muted">같은 뜻 글자가 있다고 안내했지만 다른 글자라고 함</small>' : ''}</td><td class="r c">${fmt(g.n)}</td><td>${[...g.where].map(w => W[w] || w).join(', ') || '—'}</td>
+        <td>${esc([...g.hun].join(', ')) || '—'}${g.s.st === 'wait' && !g.hanja && !g.hun.size ? '<br><small class="muted">한자·뜻이 없어 어떤 글자인지 알 수 없어요 · 처리 불가 권장</small>' : ''}${g.force && g.s.st === 'wait' ? '<br><small class="muted">같은 뜻 글자가 있다고 안내했지만 다른 글자라고 함</small>' : ''}</td><td class="r c">${fmt(g.n)}</td><td>${[...g.where].map(w => W[w] || w).join(', ') || '—'}</td>
         <td class="num">${new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' }).format(new Date(g.last))}${new Date(g.last).getTime() > recent3 ? '<span class="badge-new">NEW</span>' : ''}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty-note">이 기간에 들어온 제보가 없습니다.</p>';
     const kp = [...document.querySelectorAll('.kpi')].pop(); if (kp && reps.length) { kp.querySelector('small').textContent = `대기 ${waitN}종 · 아래에서 확인`; kp.classList.toggle('alert', waitN > 0); }
