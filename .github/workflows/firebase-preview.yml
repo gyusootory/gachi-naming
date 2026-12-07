@@ -30,7 +30,7 @@ jobs:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           channelId: test
-          expires: 7d
+          expires: 30d   # 최대 30일 · 기간이 지나 채널이 사라지면 주소 뒤 글자가 새로 바뀌므로 길게 둠
           projectId: gachi-naming
 
       - name: 테스트 주소 알려 주기
