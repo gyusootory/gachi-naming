@@ -347,9 +347,12 @@ td.r, th.r { text-align: right }
   const ADDED_AT = {}; if (typeof HANJA_UPDATES !== 'undefined') HANJA_UPDATES.forEach(u => u.chars.forEach(c => (ADDED_AT[c[0]] = u.date)));
   const kstDate = t => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(t));
   let EXTRA = [], EXTRA_OK = null;   // 관리자 화면에서 추가한 한자(서버 hanja_extra 표)
+  const BASE_KEYS = new Set(typeof HANJA !== 'undefined' ? HANJA.map(h => h[0] + h[1]) : []);   // 앱에 원래 있던 한자(뜻 더하기 구분용)
   function absorbExtra(rows) {
     rows.forEach(r => {
-      if (!HANJA.some(h => h[0] === r.ch && h[1] === r.eum)) { HANJA.push([r.ch, r.eum, r.hun, r.strokes, r.elem, r.radical || 0, r.meaning || r.hun]); EUMN[r.eum] = (EUMN[r.eum] || 0) + 1; }
+      const h = HANJA.find(x => x[0] === r.ch && x[1] === r.eum);
+      if (!h) { HANJA.push([r.ch, r.eum, r.hun, r.strokes, r.elem, r.radical || 0, r.meaning || r.hun]); EUMN[r.eum] = (EUMN[r.eum] || 0) + 1; }
+      else if (r.hun && !h[2].split('·').includes(r.hun)) h[2] = h[2] + '·' + r.hun;   // 뜻 더하기로 넣은 줄
       HSET.add(r.ch); ADDED_AT[r.ch] = ADDED_AT[r.ch] || kstDate(r.created_at);
     });
   }
@@ -737,7 +740,7 @@ td.r, th.r { text-align: right }
     $('#addSetup').hidden = EXTRA_OK !== false;
     $('#addSetup').innerHTML = demo ? '예시 데이터 모드에서는 추가해도 저장되지 않아요. 입력하면 자동으로 채워지는 모습만 미리 볼 수 있어요.' : SETUP_MSG;
     $('#extraList').innerHTML = EXTRA.length ? `<table class="rep"><thead><tr><th>한자</th><th>소리·뜻</th><th class="r">원획</th><th>오행</th><th>추가한 날</th><th>공지</th><th></th></tr></thead><tbody>${
-      EXTRA.map(r => `<tr><td class="h">${esc(r.ch)}</td><td>${esc(r.hun)} ${esc(r.eum)}</td><td class="r num">${r.strokes}</td><td>${esc(r.elem)}</td><td class="num">${kstDate(r.created_at).slice(5).replace('-', '.')}</td><td>${r.notice ? '✔' : '—'}</td>
+      EXTRA.map(r => `<tr><td class="h">${esc(r.ch)}</td><td>${esc(r.hun)} ${esc(r.eum)}${BASE_KEYS.has(r.ch + r.eum) ? ' <small class="muted">(뜻 더하기)</small>' : ''}</td><td class="r num">${r.strokes}</td><td>${esc(r.elem)}</td><td class="num">${kstDate(r.created_at).slice(5).replace('-', '.')}</td><td>${r.notice ? '✔' : '—'}</td>
         <td><button type="button" class="mini" data-del="${r.id}">삭제</button></td></tr>`).join('')}</tbody></table>`
       : `<p class="empty-note">${EXTRA_OK ? '아직 관리자 화면에서 추가한 한자가 없어요.' : '설정 후 여기에 추가한 한자가 쌓여요.'}</p>`;
   }
@@ -794,9 +797,12 @@ td.r, th.r { text-align: right }
   function checkDup() {
     const ch = [...$('#aCh').value].find(isHz), eum = $('#aEum').value.trim();
     const h = ch && HANJA.find(x => x[0] === ch && (!eum || x[1] === eum));
-    if (h) { $('#aMsg').textContent = `이미 앱에 있어요: ${h[0]} (${h[2]} ${h[1]}) · 추가하지 않아도 돼요`; $('#aMsg').className = 'amsg bad'; }
+    if (!h) return;
+    const hun = $('#aHun').value.trim(), has = h[2].split('·').includes(hun);
+    if (hun && !has && h[1] === eum) { $('#aMsg').textContent = `이미 앱에 있어요: ${h[0]} (${h[2]} ${h[1]}) · ‘추가’를 누르면 뜻 ‘${hun}’을 더해요 (공지는 나가지 않아요)`; $('#aMsg').className = 'amsg'; }
+    else { $('#aMsg').textContent = `이미 앱에 있어요: ${h[0]} (${h[2]} ${h[1]}) · 추가하지 않아도 돼요`; $('#aMsg').className = 'amsg bad'; }
   }
-  $('#aHun').addEventListener('input', () => { $('#aHun').dataset.auto = ''; $('#aHun').dataset.forCh = [...$('#aCh').value].find(isHz) || ''; $('#aHunTag').textContent = '직접 입력'; $('#aHunTag').className = 'need'; });
+  $('#aHun').addEventListener('input', () => { setTimeout(checkDup, 0); $('#aHun').dataset.auto = ''; $('#aHun').dataset.forCh = [...$('#aCh').value].find(isHz) || ''; $('#aHunTag').textContent = '직접 입력'; $('#aHunTag').className = 'need'; });
   $('#aCh').addEventListener('input', () => { $('#addForm').dataset.eum = ''; fillFromChar(); });
   $('#aUnlock').addEventListener('click', () => lockAuto(!$('#aEum').readOnly));
   $('#aEumHint').addEventListener('click', e => { const b = e.target.closest('[data-snd]'); if (!b) return; $('#addForm').dataset.eum = b.dataset.snd; fillFromChar(); });
@@ -809,12 +815,17 @@ td.r, th.r { text-align: right }
     const d = row.ch && dictGet(row.ch); row.radical = d ? d[0] : null;
     if (!row.ch) return bad('한자를 넣어 주세요');
     if (!/^[가-힣]$/.test(row.eum)) return bad('소리(음)는 한글 한 글자로 넣어 주세요');
-    if (HANJA.some(x => x[0] === row.ch && x[1] === row.eum)) { const h = HANJA.find(x => x[0] === row.ch && x[1] === row.eum); return bad(`이미 앱에 있어요: ${h[0]} (${h[2]} ${h[1]}) · 추가하지 않아도 돼요`); }
     if (!row.hun) { $('#aHun').focus(); return bad('뜻(훈)을 적어 주세요 (예: 빛날)'); }
+    // 이미 있는 한자: 새 뜻이면 '뜻 더하기'(앱에서 기존 뜻 뒤에 ·로 붙음, 공지 없음) · 같은 뜻이면 추가할 필요 없음
+    const same = HANJA.find(x => x[0] === row.ch && x[1] === row.eum);
+    if (same) {
+      if (same[2].split('·').includes(row.hun)) return bad(`이미 앱에 있어요: ${same[0]} (${same[2]} ${same[1]}) · 추가하지 않아도 돼요`);
+      if (!confirm(`${same[0]}(${same[2]} ${same[1]})에 뜻 ‘${row.hun}’을 더할까요?\n앱에는 ‘${same[2]}·${row.hun} ${same[1]}’로 보이고, 공지는 나가지 않아요.`)) return bad('뜻 더하기를 취소했어요');
+      Object.assign(row, { strokes: same[3], elem: same[4], radical: same[5] || row.radical, meaning: null, notice: false });
+    }
     if (!(row.strokes >= 1 && row.strokes <= 64)) return bad('원획을 확인해 주세요');
     if (!row.elem) return bad('자원오행을 골라 주세요');
-    if (HANJA.some(x => x[0] === row.ch && x[1] === row.eum)) return bad('이미 앱에 있는 한자예요');
-    if (d && !d[3] && !confirm(`${row.ch}는 대법원 인명용 한자 목록에서 확인되지 않아요.\n출생신고에 못 쓸 수 있는 글자예요. 그래도 추가할까요?`)) return bad('추가를 취소했어요 (인명용 아님)');
+    if (!same && d && !d[3] && !confirm(`${row.ch}는 대법원 인명용 한자 목록에서 확인되지 않아요.\n출생신고에 못 쓸 수 있는 글자예요. 그래도 추가할까요?`)) return bad('추가를 취소했어요 (인명용 아님)');
     if (demo) { msg.textContent = '예시 모드라 저장하지 않았어요 (실제 로그인 후에는 바로 추가돼요)'; msg.className = 'amsg ok'; return; }
     if (EXTRA_OK === false) { $('#addSetup').hidden = false; return bad('먼저 위 안내대로 설정을 한 번 해 주세요'); }
     $('#aSave').disabled = true;
@@ -822,7 +833,8 @@ td.r, th.r { text-align: right }
       await api('hanja_extra', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=minimal' } });
       await loadExtra(); render(lastRows, lastSince);
       $('#addForm').reset(); $('#aHun').dataset.auto = ''; $('#aHun').dataset.forCh = ''; $('#aNotice').checked = true; $('#aChHint').textContent = ''; $('#aEumHint').textContent = ''; $('#addForm').dataset.eum = ''; if (!$('#aEum').readOnly) lockAuto(true);
-      msg.textContent = `✅ ${row.ch}(${row.hun} ${row.eum}) 추가 완료! 사용자가 앱을 새로 열면 목록과 상단 공지에 나타나요`; msg.className = 'amsg ok';
+      msg.textContent = same ? `✅ ${row.ch}에 뜻 ‘${row.hun}’을 더했어요! 사용자가 앱을 새로 열면 ‘${same[2]}·${row.hun} ${row.eum}’로 보여요`
+        : `✅ ${row.ch}(${row.hun} ${row.eum}) 추가 완료! 사용자가 앱을 새로 열면 목록과 상단 공지에 나타나요`; msg.className = 'amsg ok';
     } catch (x) {
       if (x.message === 'auth') { ss.set(null); show('vLogin'); return; }
       bad(x.status === 403 || /row-level|permission/i.test(x.message) ? '저장 권한이 없어요. SQL의 관리자 이메일이 로그인 이메일과 같은지 확인해 주세요' : '저장하지 못했어요: ' + x.message);

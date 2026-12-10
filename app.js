@@ -9,7 +9,12 @@
   const EXTRA_KEY = 'gachi-extra';
   let EXTRA = []; try { EXTRA = JSON.parse(localStorage.getItem(EXTRA_KEY) || '[]'); } catch (e) {}
   function mergeExtra(rows) {
-    rows.forEach(r => { if (r && r.ch && r.eum && !HANJA.some(h => h[0] === r.ch && h[1] === r.eum)) HANJA.push([r.ch, r.eum, r.hun, +r.strokes, r.elem, +r.radical || 0, r.meaning || r.hun]); });
+    rows.forEach(r => {
+      if (!r || !r.ch || !r.eum) return;
+      const h = HANJA.find(x => x[0] === r.ch && x[1] === r.eum);
+      if (!h) HANJA.push([r.ch, r.eum, r.hun, +r.strokes, r.elem, +r.radical || 0, r.meaning || r.hun]);
+      else if (r.hun && !h[2].split('·').includes(r.hun)) h[2] = h[2] + '·' + r.hun;   // 이미 있는 한자에 관리자가 더한 뜻
+    });
     N.index(HANJA);
   }
   mergeExtra(EXTRA);
