@@ -278,7 +278,7 @@
       let old = f.querySelector('.ferr.date'); if (old) old.remove();
       if (!inp.value) return;
       const cal = $('#' + inp.id.replace('bdate', 'cal'));
-      const real = pd && (cal && cal.value === 'lunar' ? pd[2] <= 30 : new Date(pd[0], pd[1] - 1, pd[2]).getDate() === pd[2]);
+      const real = pd && (cal && cal.value !== 'solar' ? pd[2] <= 30 : new Date(pd[0], pd[1] - 1, pd[2]).getDate() === pd[2]);
       if (!real) f.insertAdjacentHTML('beforeend', '<small class="ferr date">날짜를 확인해 주세요 · 예: 20260321</small>');
       else inp.value = `${pd[0]}.${String(pd[1]).padStart(2, '0')}.${String(pd[2]).padStart(2, '0')}`;   // 1995.7.4 → 1995.07.04
     });
@@ -302,6 +302,66 @@
     const [hh, mi] = (!tUnknown && t) ? t.split(':').map(Number) : [null, null];
     return N.saju({ y, m, d, hour: hh, minute: mi, correct: f('correct').checked });
   }
+
+  // ---------- 부모 사주 (선택): 아이 이름이 부모 사주와도 잘 어울리는지 보조로 봄 ----------
+  const PARENTS = [['dad', '아빠'], ['mom', '엄마']];
+  function readParentBirth(p, k) {
+    const v = $(`#${p}${k}-bdate`).value.trim(); if (!v) return null;
+    const pd = parseDate(v); if (!pd) return { error: '날짜를 확인해 주세요 (예: 19900321)' };
+    let [y, m, d] = pd; const cal = $(`#${p}${k}-cal`).value;
+    if (cal === 'solar' && new Date(y, m - 1, d).getDate() !== d) return { error: `${m}월에는 ${d}일이 없어요` };
+    if (cal !== 'solar') {
+      const c = new KoreanLunarCalendar();
+      if (!c.setLunarDate(y, m, d, cal === 'leap')) return { error: '음력 날짜를 확인해 주세요 (윤달 여부 포함)' };
+      const s = c.getSolarCalendar(); y = s.year; m = s.month; d = s.day;
+    }
+    const t = $(`#${p}${k}-btime`).value, [hh, mi] = t ? t.split(':').map(Number) : [null, null];
+    const cor = $('#' + p + 'correct');
+    return N.saju({ y, m, d, hour: hh, minute: mi, correct: cor ? cor.checked : true });
+  }
+  function readParents(p) {
+    const box = $('#' + p + 'useParent'); if (!box || !box.checked) return [];
+    return PARENTS.map(([k, who]) => { const sj = readParentBirth(p, k); return sj && !sj.error ? { who, sj } : null; }).filter(Boolean);
+  }
+  // 제출 전 검사: 켠 경우 한 분 이상, 날짜가 맞는지
+  function parentOk(p) {
+    const box = $('#' + p + 'useParent'); if (!box || !box.checked) return true;
+    $('#' + p + 'parentBox').querySelectorAll('.ferr').forEach(x => x.remove());
+    let any = false, bad = null;
+    PARENTS.forEach(([k]) => { const sj = readParentBirth(p, k); if (!sj) return; if (sj.error) { bad = bad || k; $(`#${p}${k}-bdate`).closest('.field').insertAdjacentHTML('beforeend', `<small class="ferr bad">${esc(sj.error)}</small>`); } else any = true; });
+    if (!bad && any) return true;
+    if (!bad) $('#' + p + 'parentBox').insertAdjacentHTML('afterbegin', '<small class="ferr bad">부모 중 한 분 이상의 생년월일을 넣어 주세요 (넣지 않으려면 체크를 풀어 주세요)</small>');
+    const f = bad ? $(`#${p}${bad}-bdate`) : $(`#${p}dad-bdate`); f.focus({ preventScroll: true }); f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast('부모 생년월일을 확인해 주세요'); return false;
+  }
+  // 부모 조화 점수(순위 조정용, −4~+4): 부모 사주에 필요한 기운 +, 이미 많은 기운 −, 부모 일간을 살리는 기운 +
+  function familyFit(given, gEls, parents) {
+    if (!parents || !parents.length) return null;
+    const elJ = (e, a, b) => elK(e) + (hasBat(N.EL_KO[e]) ? a : b);
+    let sum = 0; const fills = [], lifts = [], bad = [], top = {}, oth = {};
+    parents.forEach(({ who, sj }) => {
+      const me = sj.dayMaster.el;
+      new Set(gEls).forEach(e => {
+        const r = sj.need.indexOf(e);
+        if (r === 0) { sum += 1; (top[who] = top[who] || []).push(elK(e)); }
+        else if (r > 0) { sum += .6; (oth[who] = oth[who] || []).push(elK(e)); }
+        else if (sj.avoid.includes(e)) { sum -= 1; bad.push(`${elK(e)}${hasBat(N.EL_KO[e]) ? '은' : '는'} ${who} 사주에 이미 많은 기운`); }
+        if (N.GEN[e] === me) { sum += .3; lifts.push(`${who}의 일간 ${elJ(me, '을', '를')}`); }
+      });
+    });
+    parents.forEach(({ who }) => {   // 부모별로 묶어서: '아빠 사주에 가장 필요한 金(금)·필요한 水(수)'
+      const ps = [top[who] && `가장 필요한 ${top[who].join('·')}`, oth[who] && `필요한 ${oth[who].join('·')}`].filter(Boolean);
+      if (ps.length) fills.push(`${who} 사주에 ${ps.join('·')}`);
+    });
+    const u = a => [...new Set(a)];
+    const adj = Math.max(-4, Math.min(4, Math.round(sum * 2) / 2));
+    let text = (fills.length ? `이름 한자가 ${u(fills).join(', ')} 기운을 채워 줍니다. ` : '')
+      + (lifts.length ? `${u(lifts).join(', ')} 살려 주는 상생 관계입니다. ` : '')
+      + (bad.length ? `다만 ${u(bad).join(', ')}이라 조금 아쉬워요.` : '');
+    if (!text) text = '부모 사주와 부딪히는 기운 없이 무난합니다.';
+    return { adj, text: text.trim() };
+  }
+  const famKey = x => x.ev.total + (x.fam ? x.fam.adj : 0);   // 부모 사주를 넣었을 때의 정렬 기준
 
   function renderSaju(sj, p = '') {
     const box = $('#' + p + 'sajuOut');
@@ -498,7 +558,7 @@
     return `<article class="card">
       <header class="c-top">
         ${rank ? `<span class="c-rank" aria-label="${rank}위">${String(rank).padStart(2, '0')}</span>` : ''}<span class="cap">${rank ? 'Rank' : from === 'mine' ? '이름 풀이' : from === 'vote' ? '후보' : 'Name'}</span>
-        <span class="c-grade">${ev.grade}</span>
+        <span class="c-grade">${ev.grade}</span>${item.fam && item.fam.adj ? `<span class="c-fam${item.fam.adj < 0 ? ' minus' : ''}" title="부모 사주와의 어울림 (순위에만 반영)">가족 조화 ${item.fam.adj > 0 ? '+' : ''}${item.fam.adj}</span>` : ''}
         <span class="c-score"><b class="num">${Math.round(ev.total)}</b><small>/100점</small></span>
       </header>
       <div class="c-name">
@@ -511,6 +571,7 @@
         <li><span class="wk"><i>01</i>사주 보완</span><span>${esc(rd.saju)}</span></li>
         <li><span class="wk"><i>02</i>소리 흐름</span><span>${esc(rd.sound)}</span></li>
         <li class="${rd.none ? 'ok' : 'flaw'}"><span class="wk"><i>03</i>${rd.none ? '감점 요소' : '아쉬운 점'}</span><span>${esc(rd.flaw)}</span></li>
+        ${item.fam ? `<li><span class="wk"><i>04</i>부모 사주</span><span>${esc(item.fam.text)}</span></li>` : ''}
       </ul>
       ${inmLine(given)}
       <details class="dt"><summary><span class="dt-tx"><b class="dt-open">상세 감명 보기</b><b class="dt-close">상세 감명 접기</b><small>오행 보완 · 81수리 시기별 풀이 · 점수 구성</small></span><span class="dt-chev" aria-hidden="true"></span></summary>
@@ -841,13 +902,20 @@
     }
     const parts = [c.first && `첫 글자 ‘${c.first}’`, c.last && `끝 글자 ‘${c.last}’`, c.bat === 'none' && '받침 없음', c.bat === 'last' && '끝 받침 없음',
       c.feels.length && c.feels.map(f => `‘${FEEL_KO[f]}’`).join(' 또는 '), c.style === 'mid' && '너무 흔하지 않게', c.style === 'new' && '새로운 이름 위주'].filter(Boolean);
-    poolNote = (parts.length ? ' · 조건: ' + parts.join(', ') : '') + (widened ? ' · 조건에 맞는 인기 이름이 적어 새로운 이름까지 넓혔어요' : '');
+    poolNote = (parts.length ? ' · 조건: ' + parts.join(', ') : '') + (readParents('').length ? ' · 부모 사주 함께 고려' : '') + (widened ? ' · 조건에 맞는 인기 이름이 적어 새로운 이름까지 넓혔어요' : '');
     // '인기 이름 위주'인데 조건 때문에 자동으로 넓힌 경우: 인기 이름을 먼저, 새로운 이름은 그 뒤에 (각각 점수순)
     const popSet = new Set(NAMES[gender]);
+    const parents = readParents('');
     pool = names.map(n => {
       const r = N.rankHanja(sur, n.split(''), sj, fixed, true);
-      return r.length ? { hangul: n, ...r[0], alts: r.slice(1, 4), pop: popSet.has(n), real: !realSet || realSet.has(n) } : null;
-    }).filter(Boolean).sort((a, b) => (b.real - a.real) || (widened && !hs ? (b.pop - a.pop) : 0) || b.ev.total - a.ev.total);
+      if (!r.length) return null;
+      let best = r[0], fam = null;
+      if (parents.length) {   // 같은 이름의 상위 한자 조합 가운데 부모 사주와 더 어울리는 것을 고름
+        const c = r.slice(0, 30).map(x => ({ x, f: familyFit(x.given, x.ev.gEls, parents) })).sort((a, b) => (b.x.ev.total + b.f.adj) - (a.x.ev.total + a.f.adj))[0];
+        best = c.x; fam = c.f;
+      }
+      return { hangul: n, ...best, fam, alts: r.filter(x => x !== best).slice(0, 3), pop: popSet.has(n), real: !realSet || realSet.has(n) };
+    }).filter(Boolean).sort((a, b) => (b.real - a.real) || (widened && !hs ? (b.pop - a.pop) : 0) || famKey(b) - famKey(a));
     // 다양하게: 같은 첫 글자로 시작하는 이름은 앞쪽에 2개까지만, 나머지는 뒤로 (항렬자로 첫 글자가 고정된 경우 제외)
     if (!(hs && hs.pos === 0) && !c.first) {
       const cnt = {}, front = [], back = [];
@@ -973,8 +1041,10 @@
     if (missing.length) { out.innerHTML = `<p class="rp-inline"><button type="button" class="rp-link" data-report="${missing[0]}" data-where="find">‘${missing[0]}’ 한자 제보하기</button> · 알려 주시면 추가할게요</p><p class="err">‘${missing.join(', ')}’ 음의 이름용 한자가 데이터에 없어 한자 조합을 만들 수 없습니다.</p>`; $('#findMore').hidden = true; $('#findMeta').textContent = ''; return; }
     findSj = sj && !sj.error ? sj : null;
     findList = N.rankHanja(surname('f-'), syl, findSj, null, false, ext);
+    const fParents = readParents('f-');
+    if (fParents.length) { findList.forEach(x => (x.fam = familyFit(x.given, x.ev.gEls, fParents))); findList.sort((a, b) => famKey(b) - famKey(a)); }
     findShown = 0; out.innerHTML = '';
-    $('#findMeta').textContent = `${surname('f-').ko}${raw} · 가능한 한자 조합 ${findList.length.toLocaleString('ko-KR')}개를 점수순으로 정렬했습니다${sj && !sj.error ? ' (사주 반영)' : ' (사주 미반영)'}${ext ? ' · 인명용 한자 전체에서 찾음' : ''}.`
+    $('#findMeta').textContent = `${surname('f-').ko}${raw} · 가능한 한자 조합 ${findList.length.toLocaleString('ko-KR')}개를 점수순으로 정렬했습니다${sj && !sj.error ? ' (사주 반영)' : ' (사주 미반영)'}${ext ? ' · 인명용 한자 전체에서 찾음' : ''}${fParents.length ? ' · 부모 사주 함께 고려' : ''}.`
       + (autoExt ? ' 엄선 한자에 없는 소리라 인명용 전체로 넓혀서 찾았어요.' : '');
     moreFind();
   }
@@ -1181,7 +1251,7 @@
     const t = $('#tunknown').checked ? '시간 모름' : ($('#btime').value || '시간 모름');
     const cal = $('#cal').value === 'lunar' ? ('음력' + ($('#leap').checked ? '(윤)' : '')) : '양력';
     const hs = hangSpec() ? $('#hangSel').value : '';
-    $('#fsumText').textContent = `${surSel.value.replace('|', '(')}) · ${g} · ${cal} ${d} ${t}${hs ? ' · 항렬 ' + hs : ''}`;
+    $('#fsumText').textContent = `${surSel.value.replace('|', '(')}) · ${g} · ${cal} ${d} ${t}${hs ? ' · 항렬 ' + hs : ''}${$('#useParent').checked ? ' · 부모 사주' : ''}`;
   }
   function setCollapsed(c) {
     panel.classList.toggle('collapsed', c);
@@ -1257,6 +1327,12 @@
     if (findList.length && $('#wantName').value && surname('f-')) showFind(); // 이미 결과가 있으면 다시 계산
   });
   $('#hangEum').addEventListener('input', fillHangSel);
+  ['', 'f-'].forEach(p => $('#' + p + 'parentBox').addEventListener('input', () => $('#' + p + 'parentBox').querySelectorAll('.ferr').forEach(x => x.remove())));   // 고치면 오류 문구 지움
+  ['', 'f-'].forEach(p => $('#' + p + 'useParent').addEventListener('change', () => {
+    const on = $('#' + p + 'useParent').checked; $('#' + p + 'parentBox').hidden = !on; $('#' + p + 'useParent').setAttribute('aria-expanded', on);
+    if (on) setTimeout(() => $(`#${p}dad-bdate`).focus(), 50); else $('#' + p + 'parentBox').querySelectorAll('.ferr').forEach(x => x.remove());
+    if (!p) updateSummary();
+  }));
   // 항렬자 반영: 켠 사람에게만 입력칸을 보여 줌 (기본은 끔)
   $('#useHang').addEventListener('change', () => {
     const on = $('#useHang').checked; $('#hangBox').hidden = !on; $('#useHang').setAttribute('aria-expanded', on);
@@ -1276,10 +1352,10 @@
   ['', 'm-', 'f-'].forEach(p => $('#' + p + 'bdate').addEventListener('input', () => { const o = $('#' + p + 'bdate').closest('.field').querySelector('.ferr.bad'); if (o) o.remove(); }));
   $('#recForm').addEventListener('submit', e => {
     e.preventDefault();
-    if (!validate($('#recForm')) || !birthOk('')) return;
+    if (!validate($('#recForm')) || !birthOk('') || !parentOk('')) return;
     showRecs(true); $('#fsum').hidden = false;
     T('recommend', { gender: $('#gender').value, has_time: !!$('#btime').value && !$('#tunknown').checked,
-      lunar: $('#cal').value === 'lunar', hangyeol: !!hangSpec(), candidates: pool.length });
+      lunar: $('#cal').value === 'lunar', hangyeol: !!hangSpec(), parents: readParents('').length, candidates: pool.length });
     if (mobile.matches) { setCollapsed(true); $('#recOut').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   });
   $('#moreBtn').addEventListener('click', () => goRecPage(recPage + 1));
@@ -1289,6 +1365,7 @@
     $('#sur').value = ''; $('#sur').dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelectorAll('#feelChips .chip').forEach(b => b.setAttribute('aria-pressed', 'false'));
     $('#hangBox').hidden = true; $('#useHang').setAttribute('aria-expanded', 'false'); fillHangSel();
+    $('#parentBox').hidden = true; $('#useParent').setAttribute('aria-expanded', 'false');
     $('#leapWrap').hidden = true; $('#btime').disabled = false; $('#recCond').open = false;
     f.querySelectorAll('.ferr').forEach(x => x.remove());
     pool = []; $('#recOut').innerHTML = ''; $('#recPager').hidden = true; $('#moreBtn').hidden = true; $('#resetBtn').hidden = true; $('#saveHint').hidden = true;
@@ -1297,7 +1374,7 @@
   });
   $('#findForm').addEventListener('submit', async e => {
     e.preventDefault();
-    if (!validate($('#findForm')) || ($('#useSaju').checked && !birthOk('f-'))) return;
+    if (!validate($('#findForm')) || ($('#useSaju').checked && !birthOk('f-')) || !parentOk('f-')) return;
     if (!extReady) { const btn = $('#findForm button[type=submit]'), t = btn.textContent; btn.disabled = true; btn.textContent = '한자 불러오는 중…'; await loadExt(); btn.disabled = false; btn.textContent = t; }
     showFind();
     // 성씨는 빼고 이름 글자만 기록 (인기 이름 통계용)
